@@ -1,0 +1,257 @@
+
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WorkLog PRO (Single File)</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+<style>
+body{font-family:system-ui;background:#f4f6f9;margin:0}
+header{padding:14px;font-weight:700;background:white;border-bottom:1px solid #ddd}
+.section{display:none;padding:20px;padding-bottom:90px}
+.section.active{display:block}
+.calendar{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+.dayCell{background:white;border:1px solid #eee;border-radius:10px;padding:8px;text-align:center;cursor:pointer}
+.modal{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.4);display:none;align-items:center;justify-content:center}
+.modalBox{background:white;padding:20px;border-radius:15px;width:95%;max-width:520px}
+.jobItem{border:1px solid #eee;border-radius:8px;padding:6px;margin-top:6px}
+button,input,select,textarea{width:100%;padding:8px;margin-top:6px;border-radius:10px;border:1px solid #ccc;font-size:16px}
+button.primary{background:#007AFF;color:white;border:none}
+.tabbar{position:fixed;bottom:0;left:0;right:0;background:white;border-top:1px solid #ddd;display:flex;justify-content:space-around;padding:8px 0}
+.tabbar button{background:none;border:none;font-size:22px;color:#888}
+.tabbar button.active{color:#007AFF}
+</style>
+</head>
+
+<body>
+
+<header>WorkLog PRO</header>
+
+<div id="calendarSec" class="section active">
+<label>Měsíc</label>
+<input type="month" id="month">
+<div id="calendar" class="calendar"></div>
+</div>
+
+<div id="jobsSec" class="section">
+<h3>Databáze zakázek</h3>
+<input id="jobId" placeholder="ID zakázky">
+<input id="jobName" placeholder="Název zakázky">
+<button class="primary" onclick="addJobDB()">Přidat zakázku</button>
+
+<label>Import zakázek (Excel)</label>
+<input type="file" id="importJobsFile">
+<button class="primary" onclick="importJobs()">Import</button>
+
+<ul id="jobDBList"></ul>
+</div>
+
+<div id="fuelSec" class="section">
+<h3>Tankování</h3>
+<input type="date" id="fuelDate">
+<input type="time" id="fuelTime">
+<input type="number" id="fuelKm" placeholder="Stav km">
+<input type="number" id="fuelLiters" placeholder="Litry">
+<button class="primary" onclick="addFuel()">Přidat tankování</button>
+<ul id="fuelList"></ul>
+</div>
+
+<div id="exportSec" class="section">
+<h3>Export</h3>
+<button class="primary" onclick="exportExcel()">Export do Excelu</button>
+</div>
+
+<div class="modal" id="editModal">
+<div class="modalBox">
+<h3>Den</h3>
+<input type="date" id="editDate">
+<input type="time" id="editStart">
+<input type="time" id="editEnd">
+
+<h4>Přidat zakázku</h4>
+<select id="jobSelect"></select>
+<textarea id="jobNote" placeholder="Poznámka"></textarea>
+<button class="primary" onclick="addJob()">Přidat zakázku</button>
+
+<h4>Zakázky dne</h4>
+<div id="jobList"></div>
+
+<button class="primary" onclick="saveDay()">Uložit</button>
+<button onclick="closeModal()">Zavřít</button>
+</div>
+</div>
+
+<nav class="tabbar">
+<button class="active" onclick="showTab('calendarSec',this)">📅</button>
+<button onclick="showTab('jobsSec',this)">📂</button>
+<button onclick="showTab('fuelSec',this)">⛽</button>
+<button onclick="showTab('exportSec',this)">📤</button>
+</nav>
+
+<script>
+
+let data=JSON.parse(localStorage.getItem("wl_data"))||[]
+let jobDB=JSON.parse(localStorage.getItem("wl_jobs"))||[]
+let fuelDB=JSON.parse(localStorage.getItem("wl_fuel"))||[]
+let editIndex=null
+
+function save(){localStorage.setItem("wl_data",JSON.stringify(data))}
+function saveJobs(){localStorage.setItem("wl_jobs",JSON.stringify(jobDB))}
+function saveFuel(){localStorage.setItem("wl_fuel",JSON.stringify(fuelDB))}
+
+function showTab(id,btn){
+document.querySelectorAll('.section').forEach(s=>s.classList.remove('active'))
+document.querySelectorAll('.tabbar button').forEach(b=>b.classList.remove('active'))
+document.getElementById(id).classList.add('active')
+btn.classList.add('active')
+}
+
+function renderCalendar(){
+calendar.innerHTML=""
+let [y,m]=month.value.split("-")
+let days=new Date(y,m,0).getDate()
+for(let i=1;i<=days;i++){
+let day=String(i).padStart(2,"0")
+let date=y+"-"+m+"-"+day
+let cell=document.createElement("div")
+cell.className="dayCell"
+cell.innerText=i
+cell.onclick=()=>openDay(date)
+calendar.appendChild(cell)
+}
+}
+
+function openDay(date){
+let d=data.find(x=>x.date===date)
+if(!d){ d={date:date,start:"",end:"",jobs:[]} ; data.push(d) }
+editIndex=data.indexOf(d)
+editDate.value=d.date
+editStart.value=d.start||""
+editEnd.value=d.end||""
+renderJobSelect()
+renderJobs()
+editModal.style.display="flex"
+}
+
+function renderJobSelect(){
+jobSelect.innerHTML=""
+jobDB.forEach(j=>{
+let o=document.createElement("option")
+o.value=j.id
+o.text=j.id+" - "+j.name
+jobSelect.appendChild(o)
+})
+}
+
+function addJob(){
+let d=data[editIndex]
+d.jobs.push({id:jobSelect.value,note:jobNote.value})
+jobNote.value=""
+renderJobs()
+}
+
+function renderJobs(){
+let d=data[editIndex]
+jobList.innerHTML=""
+d.jobs.forEach((j,i)=>{
+let name=jobDB.find(x=>x.id==j.id)?.name||""
+let div=document.createElement("div")
+div.className="jobItem"
+div.innerHTML="<b>"+j.id+" - "+name+"</b><br>"+(j.note||"")+"<br><button onclick='deleteJob("+i+")'>Smazat</button>"
+jobList.appendChild(div)
+})
+}
+
+function deleteJob(i){
+data[editIndex].jobs.splice(i,1)
+renderJobs()
+}
+
+function saveDay(){
+let d=data[editIndex]
+d.date=editDate.value
+d.start=editStart.value
+d.end=editEnd.value
+save()
+closeModal()
+}
+
+function closeModal(){editModal.style.display="none"}
+
+function addJobDB(){
+if(!jobId.value||!jobName.value)return
+jobDB.push({id:jobId.value,name:jobName.value})
+saveJobs()
+renderJobDB()
+jobId.value=""
+jobName.value=""
+}
+
+function renderJobDB(){
+jobDBList.innerHTML=""
+jobDB.forEach(j=>{jobDBList.innerHTML+="<li>"+j.id+" - "+j.name+"</li>"})
+}
+renderJobDB()
+
+function importJobs(){
+let file=document.getElementById("importJobsFile").files[0]
+if(!file){alert("Vyber soubor");return}
+let reader=new FileReader()
+reader.onload=function(e){
+let dataArr=new Uint8Array(e.target.result)
+let wb=XLSX.read(dataArr,{type:"array"})
+let sheet=wb.Sheets[wb.SheetNames[0]]
+let rows=XLSX.utils.sheet_to_json(sheet,{header:1})
+rows.slice(1).forEach(r=>{
+let id=r[0]; let name=r[1]
+if(id && name && !jobDB.find(j=>j.id==id)){
+jobDB.push({id:id,name:name})
+}
+})
+saveJobs(); renderJobDB()
+}
+reader.readAsArrayBuffer(file)
+}
+
+function addFuel(){
+fuelDB.push({date:fuelDate.value,time:fuelTime.value,km:fuelKm.value,liters:fuelLiters.value})
+saveFuel()
+renderFuel()
+}
+
+function renderFuel(){
+fuelList.innerHTML=""
+fuelDB.forEach(f=>{
+fuelList.innerHTML+="<li>"+f.date+" "+f.time+" | "+f.km+" km | "+f.liters+" l</li>"
+})
+}
+renderFuel()
+
+function exportExcel(){
+let wb=XLSX.utils.book_new()
+
+let rows=[["Datum","Začátek","Konec","Zakázky","Poznámky"]]
+data.forEach(d=>{
+let ids=d.jobs.map(j=>j.id).join(", ")
+let notes=d.jobs.map(j=>j.note).join(" | ")
+rows.push([d.date,d.start,d.end,ids,notes])
+})
+
+let ws=XLSX.utils.aoa_to_sheet(rows)
+XLSX.utils.book_append_sheet(wb,ws,"Výkaz")
+
+let fuelRows=[["Datum","Čas","Km","Litry"]]
+fuelDB.forEach(f=>fuelRows.push([f.date,f.time,f.km,f.liters]))
+let ws2=XLSX.utils.aoa_to_sheet(fuelRows)
+XLSX.utils.book_append_sheet(wb,ws2,"Tankování")
+
+XLSX.writeFile(wb,"WorkLog.xlsx")
+}
+
+document.getElementById("month").value=new Date().toISOString().slice(0,7)
+renderCalendar()
+
+</script>
+</body>
+</html>
